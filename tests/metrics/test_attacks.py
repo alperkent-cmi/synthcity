@@ -133,3 +133,24 @@ def test_data_leakage_skips_continuous_and_tolerates_unseen_categories() -> None
         real, GenericDataLoader(syn, sensitive_features=["secret_cat", "secret_num"])
     )["mean"]
     assert score <= 1 - (X["secret_cat"] == 2).mean() + 1e-9
+
+
+def test_data_leakage_constant_synthetic_secret_predicts_that_class() -> None:
+    # third party
+    import numpy as np
+    import pandas as pd
+
+    rng = np.random.default_rng(0)
+    n = 300
+    X = pd.DataFrame(
+        {"a": rng.normal(0, 1, n), "b": rng.normal(0, 1, n), "secret": rng.integers(0, 3, n)}
+    )
+    real = GenericDataLoader(X, sensitive_features=["secret"])
+    # A collapsed generator: every synthetic row has secret == 1. The only
+    # answer the attacker can give is 1, so the score is the real share of 1s
+    # (XGBoost used to raise "base_score must be in (0,1)" here).
+    syn = X.assign(secret=1)
+    expected = float((X["secret"] == 1).mean())
+    for evaluator in (DataLeakageXGB(), DataLeakageLinear(), DataLeakageMLP()):
+        score = evaluator.evaluate(real, GenericDataLoader(syn, sensitive_features=["secret"]))
+        assert score["mean"] == pytest.approx(expected)

@@ -76,10 +76,17 @@ class AttackEvaluator(MetricEvaluator):
 
             encoder = LabelEncoder()
             target = encoder.fit_transform(target)
-            if "n_units_out" in classifier_args:
-                classifier_args["n_units_out"] = len(np.unique(target))
-            model = classifier_template(**classifier_args)
-            model.fit(keys_data.values, np.asarray(target))
+            # A secret the synthetic data holds constant leaves the attacker
+            # one possible answer. Classifiers refuse to fit one class
+            # (XGBoost: "base_score must be in (0,1)"), which failed the
+            # metric for exactly the generator that collapsed, so predict
+            # that class for every real row instead: the attack's own answer.
+            single_class = len(encoder.classes_) == 1
+            if not single_class:
+                if "n_units_out" in classifier_args:
+                    classifier_args["n_units_out"] = len(np.unique(target))
+                model = classifier_template(**classifier_args)
+                model.fit(keys_data.values, np.asarray(target))
 
             # A real category the synthetic data never produced cannot be
             # predicted: code it -1 (always wrong) instead of letting
@@ -92,7 +99,11 @@ class AttackEvaluator(MetricEvaluator):
 
             test_keys_data = X_gt.drop(columns=[col])
 
-            preds = model.predict(test_keys_data.values)
+            preds = (
+                np.zeros(len(test_keys_data), dtype=int)
+                if single_class
+                else model.predict(test_keys_data.values)
+            )
 
             output.append(float((np.asarray(preds).ravel() == test_target).mean()))
 
